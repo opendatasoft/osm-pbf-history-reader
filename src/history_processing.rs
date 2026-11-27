@@ -1,15 +1,16 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use osmpbf::{DenseNodeInfo, DenseTagIter, Element, ElementReader, Info, TagIter};
 
 use crate::infos;
-use crate::infos::GatheredInfos;
+use crate::infos::VersionRecord;
 
-pub fn process_history(
-    history_file_path: &str,
-    tag_list: HashSet<&str>,
-) -> HashMap<i64, GatheredInfos> {
-    let mut elements_info: HashMap<i64, GatheredInfos> = HashMap::new();
+/// Reads every tagged version of the history file, sorted by id then file order.
+///
+/// Relations get negative ids. Nodes and ways sharing an id end up in the same group, as they did when the versions
+/// were gathered in a map keyed by id.
+pub fn process_history(history_file_path: &str, tag_list: HashSet<&str>) -> Vec<VersionRecord> {
+    let mut records: Vec<VersionRecord> = Vec::new();
 
     let reader_result = ElementReader::from_path(history_file_path);
 
@@ -21,68 +22,53 @@ pub fn process_history(
     match reader.for_each(|element| match element {
         Element::DenseNode(node) => {
             if filter_dense_tags(&tag_list, node.tags()) {
-                let new_info = create_dense_info(&node.info().unwrap());
-                match elements_info.get_mut(&node.id()) {
-                    Some(infos) => infos.add_info(new_info),
-                    None => {
-                        let mut new_infos: GatheredInfos = GatheredInfos::new();
-                        new_infos.add_info(new_info);
-                        elements_info.insert(node.id(), new_infos);
-                    }
-                }
+                let info = create_dense_info(&node.info().unwrap());
+                push_record(&mut records, node.id(), info);
             }
         }
         Element::Node(node) => {
             if filter_tags(&tag_list, node.tags()) {
-                let new_info = create_element_info(&node.info());
-                match elements_info.get_mut(&node.id()) {
-                    Some(infos) => infos.add_info(new_info),
-                    None => {
-                        let mut new_infos: GatheredInfos = GatheredInfos::new();
-                        new_infos.add_info(new_info);
-                        elements_info.insert(node.id(), new_infos);
-                    }
-                }
+                let info = create_element_info(&node.info());
+                push_record(&mut records, node.id(), info);
             }
         }
         Element::Way(way) => {
             if filter_tags(&tag_list, way.tags()) {
-                let new_info = create_element_info(&way.info());
-                match elements_info.get_mut(&way.id()) {
-                    Some(infos) => infos.add_info(new_info),
-                    None => {
-                        let mut new_infos: GatheredInfos = GatheredInfos::new();
-                        new_infos.add_info(new_info);
-                        elements_info.insert(way.id(), new_infos);
-                    }
-                }
+                let info = create_element_info(&way.info());
+                push_record(&mut records, way.id(), info);
             }
         }
         Element::Relation(relation) => {
             if filter_tags(&tag_list, relation.tags()) {
-                let new_info = create_element_info(&relation.info());
-                match elements_info.get_mut(&-relation.id()) {
-                    Some(infos) => infos.add_info(new_info),
-                    None => {
-                        let mut new_infos: GatheredInfos = GatheredInfos::new();
-                        new_infos.add_info(new_info);
-                        elements_info.insert(-relation.id(), new_infos);
-                    }
-                }
+                let info = create_element_info(&relation.info());
+                push_record(&mut records, -relation.id(), info);
             }
         }
     }) {
-        Ok(_) => {
-            println!(
-                "History processing finished : {} elements processed",
-                elements_info.len()
-            );
-        }
+        Ok(_) => {}
         Err(e) => {
             panic!("Failed to process history : {}", e);
         }
     }
-    elements_info
+
+    records.sort_unstable_by_key(|record| (record.id, record.seq));
+    println!(
+        "History processing finished : {} elements processed ({} versions)",
+        records.chunk_by(|a, b| a.id == b.id).count(),
+        records.len()
+    );
+    records
+}
+
+fn push_record(records: &mut Vec<VersionRecord>, id: i64, info: infos::Info) {
+    let seq = u32::try_from(records.len()).expect("Too many versions in the history file");
+    records.push(VersionRecord {
+        id,
+        timestamp: info.timestamp,
+        changeset: info.changeset,
+        uid: info.uid,
+        seq,
+    });
 }
 
 fn create_element_info(info: &Info) -> infos::Info {
