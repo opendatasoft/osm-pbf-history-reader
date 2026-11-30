@@ -1,17 +1,12 @@
-use crate::infos::GatheredInfos;
+use crate::infos::VersionRecord;
+use chrono::{DateTime, TimeZone, Utc};
 use itertools::Itertools;
 use postgres::binary_copy::BinaryCopyInWriter;
 use postgres::types::{ToSql, Type};
 use postgres::Client;
-use std::collections::HashMap;
 
-/// Write the content of nodes_info into a PostgreSQL table
-pub fn load(
-    client: &mut Client,
-    schema: &str,
-    table: &str,
-    nodes_info: HashMap<i64, GatheredInfos>,
-) {
+/// Write one row per element into a PostgreSQL table, from the versions sorted by id then file order
+pub fn load(client: &mut Client, schema: &str, table: &str, records: Vec<VersionRecord>) {
     let mut transaction = client
         .transaction()
         .expect("Failed to begin a new transaction");
@@ -30,24 +25,36 @@ pub fn load(
     ];
     let mut writer = BinaryCopyInWriter::new(copy_in_writer, &types);
 
-    for (key, value) in nodes_info.iter() {
-        let mut row: Vec<&(dyn ToSql + Sync)> = Vec::new();
-        let first_update = value.timestamps.iter().min().unwrap();
-        let last_update = value.timestamps.iter().max().unwrap();
-        let users_number = value.uids.iter().unique().count() as i64;
-        let versions_number = value.timestamps.len() as i64;
-        row.push(key);
-        row.push(&value.timestamps);
-        row.push(&value.changesets);
-        row.push(first_update);
-        row.push(last_update);
-        row.push(&users_number);
-        row.push(&versions_number);
+    let mut timestamps: Vec<DateTime<Utc>> = Vec::new();
+    let mut changesets: Vec<i64> = Vec::new();
+    let mut rows_number: usize = 0;
+    for versions in records.chunk_by(|a, b| a.id == b.id) {
+        timestamps.clear();
+        changesets.clear();
+        for version in versions {
+            timestamps.push(Utc.timestamp_millis_opt(version.timestamp).unwrap());
+            changesets.push(version.changeset);
+        }
+        let id = versions[0].id;
+        let first_update = timestamps.iter().min().unwrap();
+        let last_update = timestamps.iter().max().unwrap();
+        let users_number = versions.iter().map(|version| version.uid).unique().count() as i64;
+        let versions_number = versions.len() as i64;
+        let row: [&(dyn ToSql + Sync); 7] = [
+            &id,
+            &timestamps,
+            &changesets,
+            first_update,
+            last_update,
+            &users_number,
+            &versions_number,
+        ];
         writer.write(&row).unwrap();
+        rows_number += 1;
     }
     writer.finish().unwrap();
 
     transaction.commit().unwrap();
 
-    println!("\n{} rows copied in", nodes_info.len());
+    println!("\n{} rows copied in", rows_number);
 }

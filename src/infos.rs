@@ -1,4 +1,4 @@
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{TimeZone, Utc};
 use std::fmt;
 use std::fmt::Formatter;
 
@@ -24,44 +24,15 @@ impl fmt::Display for Info {
     }
 }
 
-/// Represents infos of every versions of an OSM element
-pub struct GatheredInfos {
-    pub timestamps: Vec<DateTime<Utc>>,
-    pub uids: Vec<i32>,
-    pub changesets: Vec<i64>,
-}
-
-impl GatheredInfos {
-    pub fn new() -> GatheredInfos {
-        GatheredInfos {
-            timestamps: vec![],
-            uids: vec![],
-            changesets: vec![],
-        }
-    }
-
-    pub fn add_info(&mut self, info: Info) {
-        self.timestamps
-            .push(Utc.timestamp_millis_opt(info.timestamp).unwrap());
-        self.changesets.push(info.changeset);
-        self.uids.push(info.uid);
-    }
-}
-
-impl fmt::Display for GatheredInfos {
-    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        writeln!(f)?;
-        write!(f, "\t  Timestamps: ")?;
-        for i in &self.timestamps {
-            write!(f, "{} - ", *i)?;
-        }
-
-        write!(f, "\n\t  Users: ")?;
-        write!(f, "\n\t  Changesets: ")?;
-        for i in &self.changesets {
-            write!(f, "{} - ", i)?;
-        }
-        write!(f, "\n\t  Visible: ")?;
-        Ok(())
-    }
+/// One tagged version of an OSM element, as read from the history file.
+///
+/// Every version is stored in a single flat vector (32 bytes each) instead of a map of per-element vectors, which
+/// cost about 250 bytes per element in allocations and hash table slots. `seq` is the position of the version in
+/// the file: sorting on (id, seq) groups the versions of an element while keeping their file order.
+pub struct VersionRecord {
+    pub id: i64,
+    pub timestamp: i64,
+    pub changeset: i64,
+    pub uid: i32,
+    pub seq: u32,
 }
